@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>クラッシュアイスゲーム 4人対戦</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- QRCode.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <!-- Tone.js (効果音) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@700;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'M PLUS Rounded 1c', sans-serif;
+            background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 50%, #0369a1 100%);
+            min-height: 100vh;
+            touch-action: manipulation;
+            user-select: none;
+            overflow-x: hidden;
+        }
+        /* ヘキサゴン（六角形）の氷ブロック */
+        .hex-grid {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 10px 0;
+        }
+        .hex-row {
+            display: flex;
+            justify-content: center;
+            margin-top: -10px;
+        }
+        .hex-row:first-child {
+            margin-top: 0;
+        }
+        .hex {
+            position: relative;
+            width: 54px;
+            height: 62px;
+            margin: 0 2px;
+            clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: transform 0.15s ease, opacity 0.3s ease, background 0.2s;
+            box-shadow: inset 0 0 10px rgba(255,255,255,0.6);
+        }
+        @media (min-width: 640px) {
+            .hex {
+                width: 68px;
+                height: 78px;
+                margin: 0 3px;
+            }
+            .hex-row {
+                margin-top: -14px;
+            }
+        }
+        .hex.white-ice {
+            background: linear-gradient(145deg, #ffffff, #e0f2fe);
+        }
+        .hex.blue-ice {
+            background: linear-gradient(145deg, #38bdf8, #0284c7);
+        }
+        .hex:hover:not(.broken) {
+            transform: scale(0.95);
+            filter: brightness(1.08);
+        }
+        .hex:active:not(.broken) {
+            transform: scale(0.85);
+        }
+        .hex.broken {
+            opacity: 0;
+            pointer-events: none;
+            transform: scale(0.2) rotate(45deg);
+        }
+        .penguin {
+            font-size: 2rem;
+            filter: drop-shadow(0 4px 4px rgba(0,0,0,0.3));
+            animation: bounce 2s infinite ease-in-out;
+        }
+        @media (min-width: 640px) {
+            .penguin { font-size: 2.6rem; }
+        }
+        @keyframes bounce {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-4px); }
+        }
+        .fall-anim {
+            animation: fallDown 0.8s forwards ease-in;
+        }
+        @keyframes fallDown {
+            0% { transform: translateY(0) scale(1); opacity: 1; }
+            100% { transform: translateY(150px) rotate(180deg) scale(0.2); opacity: 0; }
+        }
+        /* アクティブプレイヤーの強調 */
+        .player-active {
+            ring: 4px solid #facc15;
+            transform: scale(1.05);
+            box-shadow: 0 0 20px rgba(250, 204, 21, 0.8);
+            border-color: #facc15 !important;
+        }
+    </style>
+</head>
+<body class="text-white flex flex-col items-center justify-between p-3 sm:p-6">
+
+    <!-- ヘッダー -->
+    <header class="w-full max-w-4xl flex justify-between items-center bg-white/20 backdrop-blur-md rounded-2xl p-3 sm:px-6 shadow-lg mb-4">
+        <div class="flex items-center gap-2">
+            <span class="text-2xl sm:text-3xl">🐧🧊</span>
+            <h1 class="text-lg sm:text-2xl font-black tracking-wider">クラッシュアイス 4P</h1>
+        </div>
+        <div class="flex gap-2">
+            <button onclick="openQRModal()" class="bg-yellow-400 hover:bg-yellow-300 text-slate-900 font-bold py-2 px-3 sm:px-4 rounded-xl shadow transition flex items-center gap-1 text-sm sm:text-base">
+                <span>📱</span> <span class="hidden sm:inline">QRコード</span>共有
+            </button>
+            <button onclick="showSetup()" class="bg-white/30 hover:bg-white/40 text-white font-bold py-2 px-3 rounded-xl shadow transition text-sm sm:text-base">
+                設定
+            </button>
+        </div>
+    </header>
+
+    <!-- メインコンテンツ -->
+    <main class="w-full max-w-4xl flex-grow flex flex-col items-center justify-center relative">
+
+        <!-- 1. セットアップ画面 -->
+        <div id="setup-screen" class="w-full max-w-lg bg-white text-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl">
+            <h2 class="text-2xl font-black text-center text-sky-600 mb-6">🎮 ゲーム設定</h2>
+            
+            <div class="mb-6">
+                <label class="block font-bold text-slate-700 mb-2">何回戦やりますか？</label>
+                <div class="grid grid-cols-4 gap-2">
+                    <button onclick="selectRounds(1)" class="round-btn py-2 rounded-xl font-bold border-2 border-sky-200 bg-sky-50 text-sky-700" data-rounds="1">1回</button>
+                    <button onclick="selectRounds(3)" class="round-btn py-2 rounded-xl font-bold border-2 border-sky-500 bg-sky-500 text-white" data-rounds="3">3回</button>
+                    <button onclick="selectRounds(5)" class="round-btn py-2 rounded-xl font-bold border-2 border-sky-200 bg-sky-50 text-sky-700" data-rounds="5">5回</button>
+                    <button onclick="selectRounds(7)" class="round-btn py-2 rounded-xl font-bold border-2 border-sky-200 bg-sky-50 text-sky-700" data-rounds="7">7回</button>
+                </div>
+            </div>
+
+            <div class="mb-6">
+                <label class="block font-bold text-slate-700 mb-2">プレイヤー名（時計回りの順番）</label>
+                <div class="grid grid-cols-2 gap-3">
+                    <div class="flex items-center gap-2 bg-rose-50 p-2 rounded-xl border border-rose-200">
+                        <span class="font-black text-rose-500">①</span>
+                        <input id="p0-name" type="text" value="プレイヤー1" class="w-full bg-transparent outline-none font-bold text-sm">
+                    </div>
+                    <div class="flex items-center gap-2 bg-emerald-50 p-2 rounded-xl border border-emerald-200">
+                        <span class="font-black text-emerald-500">②</span>
+                        <input id="p1-name" type="text" value="プレイヤー2" class="w-full bg-transparent outline-none font-bold text-sm">
+                    </div>
+                    <div class="flex items-center gap-2 bg-amber-50 p-2 rounded-xl border border-amber-200">
+                        <span class="font-black text-amber-500">④</span>
+                        <input id="p3-name" type="text" value="プレイヤー4" class="w-full bg-transparent outline-none font-bold text-sm">
+                    </div>
+                    <div class="flex items-center gap-2 bg-violet-50 p-2 rounded-xl border border-violet-200">
+                        <span class="font-black text-violet-500">③</span>
+                        <input id="p2-name" type="text" value="プレイヤー3" class="w-full bg-transparent outline-none font-bold text-sm">
+                    </div>
+                </div>
+                <p class="text-xs text-slate-500 mt-2 text-center">※画面の配置通り 時計回り (左上→右上→右下→左下) で回ります</p>
+            </div>
+
+            <button onclick="startGame()" class="w-full bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-black text-xl py-4 rounded-2xl shadow-lg transform transition active:scale-95">
+                スタート！🧊
+            </button>
+        </div>
+
+        <!-- 2. ゲーム画面 -->
+        <div id="game-screen" class="hidden w-full flex flex-col items-center">
+            
+            <!-- ラウンド表示 -->
+            <div class="bg-slate-900/40 backdrop-blur-sm px-6 py-2 rounded-full mb-4 flex items-center gap-4 shadow">
+                <span id="round-display" class="font-black text-yellow-300 text-lg">第 1 / 3 回戦</span>
+                <span class="text-sm font-bold text-sky-100">時計回り 🔄</span>
+            </div>
+
+            <!-- 4人配置レイアウト（時計回り：左上0 -> 右上1 -> 右下2 -> 左下3） -->
+            <div class="w-full grid grid-cols-2 gap-3 sm:gap-4 mb-4">
+                <!-- P1 (左上) -->
+                <div id="card-0" class="player-card bg-white/90 text-slate-800 rounded-2xl p-3 border-4 border-rose-400 flex justify-between items-center transition-all">
+                    <div>
+                        <div class="text-xs font-black text-rose-500">① 左上</div>
+                        <div id="name-0" class="font-black text-sm sm:text-lg truncate max-w-[100px] sm:max-w-[140px]">P1</div>
+                    </div>
+                    <div class="text-right">
+                        <div class="text-xs text-slate-500 font-bold">スコア</div>
+                        <div id="score-0" class="font-black text-xl sm:text-2xl text-sky-700">0</div>
+                    </div>
+                </div>
+                <!-- P2 (右上) -->
+                <div id="card-1" class="player-card bg-white/90 text-slate-800 rounded-2xl p-3 border-4 border-emerald-400 flex justify-between items-center transition-all">
+                    <div>
+                        <div class="text-xs font-black text-emerald-500">② 右上</div>
+                        <div id="name-1" class="font-black text-sm sm:text-lg truncate max-w-[100px] sm:max-w-[140px]">P2</div>
+                    </div>
+                    <div class="text-right">
+                        <div class="text-xs text-slate-500 font-bold">スコア</div>
+                        <div id="score-1" class="font-black text-xl sm:text-2xl text-sky-700">0</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 盤面エリア -->
+            <div class="relative bg-slate-900/50 p-4 sm:p-6 rounded-3xl border-4 border-sky-300/50 shadow-2xl mb-4 flex flex-col items-center">
+                <div id="board" class="hex-grid">
+                    <!-- JSで六角形ブロックを生成 -->
+                </div>
+                <div id="turn-banner" class="mt-4 bg-yellow-400 text-slate-900 font-black px-6 py-2 rounded-full shadow-lg text-sm sm:text-base animate-pulse">
+                    プレイヤー1 の番です！氷を1つ割ってね
+                </div>
+            </div>
+
+            <!-- 下段2人 -->
+            <div class="w-full grid grid-cols-2 gap-3 sm:gap-4">
+                <!-- P4 (左下) -->
+                <div id="card-3" class="player-card bg-white/90 text-slate-800 rounded-2xl p-3 border-4 border-amber-400 flex justify-between items-center transition-all">
+                    <div>
+                        <div class="text-xs font-black text-amber-500">④ 左下</div>
+                        <div id="name-3" class="font-black text-sm sm:text-lg truncate max-w-[100px] sm:max-w-[140px]">P4</div>
+                    </div>
+                    <div class="text-right">
+                        <div class="text-xs text-slate-500 font-bold">スコア</div>
+                        <div id="score-3" class="font-black text-xl sm:text-2xl text-sky-700">0</div>
+                    </div>
+                </div>
+                <!-- P3 (右下) -->
+                <div id="card-2" class="player-card bg-white/90 text-slate-800 rounded-2xl p-3 border-4 border-violet-400 flex justify-between items-center transition-all">
+                    <div>
+                        <div class="text-xs font-black text-violet-500">③ 右下</div>
+                        <div id="name-2" class="font-black text-sm sm:text-lg truncate max-w-[100px] sm:max-w-[140px]">P3</div>
+                    </div>
+                    <div class="text-right">
+                        <div class="text-xs text-slate-500 font-bold">スコア</div>
+                        <div id="score-2" class="font-black text-xl sm:text-2xl text-sky-700">0</div>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- 3. 最終結果ランキング画面 -->
+        <div id="result-screen" class="hidden w-full max-w-lg bg-white text-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl text-center">
+            <div class="text-5xl mb-2">🏆🎉</div>
+            <h2 class="text-3xl font-black text-sky-600 mb-6">最終結果発表！</h2>
+            
+            <div id="ranking-list" class="space-y-3 mb-8">
+                <!-- JSでランキングを生成 -->
+            </div>
+
+            <button onclick="showSetup()" class="w-full bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-black text-xl py-4 rounded-2xl shadow-lg transform transition active:scale-95">
+                もう一回あそぶ！
+            </button>
+        </div>
+
+    </main>
+
+    <!-- ラウンド終了モーダル -->
+    <div id="round-modal" class="hidden fixed inset-0 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div class="bg-white text-slate-800 rounded-3xl p-6 sm:p-8 max-w-sm w-full text-center shadow-2xl">
+            <div class="text-6xl mb-3">💥🐧💦</div>
+            <h3 id="loser-title" class="text-2xl font-black text-rose-500 mb-2">ペンギンが落ちた！</h3>
+            <p id="loser-desc" class="font-bold text-slate-600 mb-6">〇〇さんの負け！<br>他の3人に +100ポイント！</p>
+            <button onclick="nextRound()" class="w-full bg-sky-500 hover:bg-sky-400 text-white font-black text-lg py-3 rounded-xl shadow-lg">
+                次の回戦へ ➡️
+            </button>
+        </div>
+    </div>
+
+    <!-- QRコード共有モーダル -->
+    <div id="qr-modal" class="hidden fixed inset-0 bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div class="bg-white text-slate-800 rounded-3xl p-6 max-w-xs w-full text-center shadow-2xl">
+            <h3 class="text-xl font-black text-sky-600 mb-2">📱 QRコードで共有</h3>
+            <p class="text-xs text-slate-500 mb-4 font-bold">スマホのカメラで読み込むと、このゲームが開きます！</p>
+            <div id="qrcode" class="flex justify-center mb-4 p-3 bg-white rounded-xl border-2 border-slate-100"></div>
+            <button onclick="closeQRModal()" class="w-full bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2 rounded-xl">
+                閉じる
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // ゲーム状態
+        let totalRounds = 3;
+        let currentRound = 1;
+        let currentPlayer = 0; // 0:P1, 1:P2, 2:P3, 3:P4 (時計回り)
+        let players = [
+            { id: 0, name: "プレイヤー1", score: 0, color: "text-rose-500" },
+            { id: 1, name: "プレイヤー2", score: 0, color: "text-emerald-500" },
+            { id: 2, name: "プレイヤー3", score: 0, color: "text-violet-500" },
+            { id: 3, name: "プレイヤー4", score: 0, color: "text-amber-500" }
+        ];
+        let iceBlocks = [];
+        let penguinPos = 12; // 中央付近
+        let isProcessing = false;
+
+        // 効果音シンセ（Tone.js）
+        let synth;
+        function initAudio() {
+            if (!synth && window.Tone) {
+                synth = new Tone.Synth().toDestination();
+            }
+        }
+        function playCrackSound() {
+            try {
+                initAudio();
+                if (synth) synth.triggerAttackRelease("C6", "0.08");
+            } catch (e) {}
+        }
+        function playFallSound() {
+            try {
+                initAudio();
+                if (synth) {
+                    const now = Tone.now();
+                    synth.triggerAttackRelease("G4", "0.15", now);
+                    synth.triggerAttackRelease("D4", "0.15", now + 0.15);
+                    synth.triggerAttackRelease("A3", "0.4", now + 0.3);
+                }
+            } catch (e) {}
+        }
+
+        // 回数選択
+        function selectRounds(r) {
+            totalRounds = r;
+            document.querySelectorAll('.round-btn').forEach(btn => {
+                if (parseInt(btn.dataset.rounds) === r) {
+                    btn.className = "round-btn py-2 rounded-xl font-bold border-2 border-sky-500 bg-sky-500 text-white";
+                } else {
+                    btn.className = "round-btn py-2 rounded-xl font-bold border-2 border-sky-200 bg-sky-50 text-sky-700";
+                }
+            });
+        }
+
+        // ゲーム開始
+        function startGame() {
+            if (window.Tone && Tone.context.state !== 'running') {
+                Tone.start();
+            }
+            for (let i = 0; i < 4; i++) {
+                const input = document.getElementById(`p${i}-name`);
+                players[i].name = input.value.trim() || `プレイヤー${i+1}`;
+                players[i].score = 0;
+                document.getElementById(`name-${i}`).textContent = players[i].name;
+                document.getElementById(`score-${i}`).textContent = "0";
+            }
+            currentRound = 1;
+            currentPlayer = 0;
+
+            document.getElementById('setup-screen').classList.add('hidden');
+            document.getElementById('result-screen').classList.add('hidden');
+            document.getElementById('game-screen').classList.remove('hidden');
+
+            setupBoard();
+            updateUI();
+        }
+
+        // 盤面の生成 (4-5-6-5-4 の24ブロック)
+        function setupBoard() {
+            const boardEl = document.getElementById('board');
+            boardEl.innerHTML = '';
+            iceBlocks = [];
+            const rows = [4, 5, 6, 5, 4];
+            let index = 0;
+            // 中央のブロック(インデックス11か12)にペンギンを配置
+            penguinPos = 12;
+
+            rows.forEach(count => {
+                const rowEl = document.createElement('div');
+                rowEl.className = 'hex-row';
+                for (let c = 0; c < count; c++) {
+                    const hex = document.createElement('div');
+                    const isBlue = Math.random() > 0.5;
+                    hex.className = `hex ${isBlue ? 'blue-ice' : 'white-ice'}`;
+                    hex.dataset.index = index;
+                    
+                    const currentIndex = index;
+                    hex.onclick = () => hitIce(currentIndex, hex);
+
+                    if (index === penguinPos) {
+                        const penguin = document.createElement('span');
+                        penguin.className = 'penguin';
+                        penguin.id = 'penguin-piece';
+                        penguin.textContent = '🐧';
+                        hex.appendChild(penguin);
+                    }
+
+                    rowEl.appendChild(hex);
+                    iceBlocks.push({ index, broken: false, el: hex });
+                    index++;
+                }
+                boardEl.appendChild(rowEl);
+            });
+            isProcessing = false;
+        }
+
+        // 氷を叩く処理
+        function hitIce(index, el) {
+            if (isProcessing) return;
+            const block = iceBlocks[index];
+            if (block.broken) return;
+
+            isProcessing = true;
+            block.broken = true;
+            el.classList.add('broken');
+
+            // ペンギンが乗っている氷が割れた場合、または残りの氷が少なすぎて連鎖で落ちた場合
+            const unbrokenCount = iceBlocks.filter(b => !b.broken).length;
+            const fallChance = (index === penguinPos) || (unbrokenCount <= 4);
+
+            if (fallChance) {
+                playFallSound();
+                const penguin = document.getElementById('penguin-piece');
+                if (penguin) penguin.classList.add('fall-anim');
+                
+                setTimeout(() => {
+                    handleRoundEnd(currentPlayer);
+                }, 700);
+            } else {
+                playCrackSound();
+                // 次の人へ（時計回り：0 -> 1 -> 2 -> 3 -> 0）
+                currentPlayer = (currentPlayer + 1) % 4;
+                updateUI();
+                isProcessing = false;
+            }
+        }
+
+        // ラウンド終了処理
+        function handleRoundEnd(loserIdx) {
+            const loser = players[loserIdx];
+            // 落ちなかった3人に +100ポイント
+            players.forEach((p, i) => {
+                if (i !== loserIdx) {
+                    p.score += 100;
+                }
+                document.getElementById(`score-${i}`).textContent = p.score;
+            });
+
+            document.getElementById('loser-title').textContent = `${loser.name} さんが落とした！`;
+            document.getElementById('loser-desc').innerHTML = `他の3人に <span class="text-sky-600 font-black">+100点</span> が入ります！`;
+            
+            const btn = document.querySelector('#round-modal button');
+            if (currentRound >= totalRounds) {
+                btn.textContent = "最終結果を見る！🏆";
+            } else {
+                btn.textContent = "次の回戦へ ➡️";
+            }
+
+            document.getElementById('round-modal').classList.remove('hidden');
+        }
+
+        // 次の回戦または結果表示
+        function nextRound() {
+            document.getElementById('round-modal').classList.add('hidden');
+            if (currentRound >= totalRounds) {
+                showFinalResults();
+            } else {
+                currentRound++;
+                // 負けた人の次の人からスタート
+                currentPlayer = (currentPlayer + 1) % 4;
+                setupBoard();
+                updateUI();
+            }
+        }
+
+        // UI更新
+        function updateUI() {
+            document.getElementById('round-display').textContent = `第 ${currentRound} / ${totalRounds} 回戦`;
+            document.getElementById('turn-banner').textContent = `${players[currentPlayer].name} の番です！氷を1つ割ってね`;
+
+            for (let i = 0; i < 4; i++) {
+                const card = document.getElementById(`card-${i}`);
+                if (i === currentPlayer) {
+                    card.classList.add('player-active');
+                } else {
+                    card.classList.remove('player-active');
+                }
+            }
+        }
+
+        // 最終ランキング表示
+        function showFinalResults() {
+            document.getElementById('game-screen').classList.add('hidden');
+            document.getElementById('result-screen').classList.remove('hidden');
+
+            // スコア順にソート
+            const sorted = [...players].sort((a, b) => b.score - a.score);
+            const listEl = document.getElementById('ranking-list');
+            listEl.innerHTML = '';
+
+            const medals = ["👑 1位 優勝！", "🥈 2位", "🥉 3位", "4位"];
+            const bgColors = [
+                "bg-yellow-100 border-yellow-400 text-yellow-900 scale-105 shadow-md",
+                "bg-slate-100 border-slate-300 text-slate-800",
+                "bg-orange-50 border-orange-300 text-orange-900",
+                "bg-slate-50 border-slate-200 text-slate-600"
+            ];
+
+            sorted.forEach((p, idx) => {
+                const item = document.createElement('div');
+                item.className = `flex justify-between items-center p-4 rounded-2xl border-2 ${bgColors[idx]}`;
+                item.innerHTML = `
+                    <div class="flex items-center gap-3">
+                        <span class="font-black text-lg">${medals[idx]}</span>
+                        <span class="font-bold text-lg">${p.name}</span>
+                    </div>
+                    <div class="font-black text-2xl">${p.score} <span class="text-sm font-bold">点</span></div>
+                `;
+                listEl.appendChild(item);
+            });
+        }
+
+        // 設定画面に戻る
+        function showSetup() {
+            document.getElementById('game-screen').classList.add('hidden');
+            document.getElementById('result-screen').classList.add('hidden');
+            document.getElementById('setup-screen').classList.remove('hidden');
+        }
+
+        // QRコードモーダル
+        let qrGenerated = false;
+        function openQRModal() {
+            document.getElementById('qr-modal').classList.remove('hidden');
+            if (!qrGenerated) {
+                new QRCode(document.getElementById("qrcode"), {
+                    text: window.location.href,
+                    width: 180,
+                    height: 180,
+                    colorDark : "#0284c7",
+                    colorLight : "#ffffff",
+                    correctLevel : QRCode.CorrectLevel.H
+                });
+                qrGenerated = true;
+            }
+        }
+        function closeQRModal() {
+            document.getElementById('qr-modal').classList.add('hidden');
+        }
+    </script>
+</body>
+</html>
